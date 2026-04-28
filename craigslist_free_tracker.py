@@ -5,11 +5,16 @@ import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import time
+import json
+import os
 
 # Email ayarları
 SENDER_EMAIL = "gurkan.kalemler@gmail.com"
 RECEIVER_EMAIL = "gurkan.kalemler@gmail.com"
 APP_PASSWORD = "ekljIgtugvumdxxh"
+
+# Görülen ilanlar dosyası
+SEEN_FILE = 'seen_craigslist.json'
 
 # Arama kategorileri
 CATEGORIES = {
@@ -20,9 +25,34 @@ CATEGORIES = {
     'free_stuff': 'https://atlanta.craigslist.org/search/zip?sort=date',
 }
 
-# İlgi çekici kelimeler
-KEYWORDS = ['free', 'giveaway', 'take', 'jet ski', 'jetski', 'rv', 'camper', 
-            'trailer', 'boat', 'car', 'truck', 'motorcycle', 'atv']
+# Gerçek bedava kelimeler
+GOOD_KEYWORDS = ['free', 'giveaway', 'take', 'jet ski', 'jetski', 'camper', 
+                 'trailer', 'boat', 'car', 'truck', 'motorcycle', 'atv', 
+                 'furniture', 'sofa', 'mattress', 'table', 'chair']
+
+# YASAK kelimeler (tuzaklar!)
+BAD_KEYWORDS = ['rental', 'rent', 'lease', 'booking', 'reservation',
+                'delivery', 'shipping', 'cancellation', 'trial',
+                'consultation', 'estimate', 'quote', 'by the day',
+                'by the week', 'per day', 'per week', 'hourly', 'daily']
+
+def load_seen_listings():
+    """Daha önce görülen ilanları yükle"""
+    if os.path.exists(SEEN_FILE):
+        try:
+            with open(SEEN_FILE, 'r') as f:
+                return set(json.load(f))
+        except:
+            return set()
+    return set()
+
+def save_seen_listings(seen):
+    """Görülen ilanları kaydet"""
+    try:
+        with open(SEEN_FILE, 'w') as f:
+            json.dump(list(seen), f)
+    except Exception as e:
+        print(f"⚠️ Kayıt hatası: {e}")
 
 def send_email(subject, body):
     """Email gönder"""
@@ -46,7 +76,24 @@ def send_email(subject, body):
         print(f"❌ Email hatası: {e}")
         return False
 
-def scrape_craigslist(category_name, url):
+def is_real_free(title):
+    """Gerçekten bedava mı yoksa tuzak mı?"""
+    title_lower = title.lower()
+    
+    # YASAK kelime varsa = TUZAK!
+    for bad in BAD_KEYWORDS:
+        if bad in title_lower:
+            print(f"⚠️ Tuzak bulundu: '{bad}' -> {title}")
+            return False
+    
+    # İyi kelime varsa = GERÇEK!
+    for good in GOOD_KEYWORDS:
+        if good in title_lower:
+            return True
+    
+    return False
+
+def scrape_craigslist(category_name, url, seen_listings):
     """Craigslist'ten bedava ilanları çek"""
     try:
         headers = {
@@ -61,7 +108,7 @@ def scrape_craigslist(category_name, url):
         
         found_items = []
         
-        for listing in listings[:5]:  # İlk 5 ilan
+        for listing in listings[:10]:  # İlk 10 ilan
             try:
                 title_tag = listing.find('div', class_='title')
                 if not title_tag:
@@ -70,6 +117,11 @@ def scrape_craigslist(category_name, url):
                 title = title_tag.text.strip()
                 link_tag = listing.find('a')
                 link = link_tag['href'] if link_tag else ''
+                full_link = link if link.startswith('http') else f'https://atlanta.craigslist.org{link}'
+                
+                # DAHA ÖNCE GÖRÜLMÜŞ MÜ?
+                if full_link in seen_listings:
+                    continue
                 
                 # Fiyat kontrolü
                 price_tag = listing.find('div', class_='price')
@@ -77,15 +129,16 @@ def scrape_craigslist(category_name, url):
                 
                 # Sadece $0 veya fiyat etiketi olmayanları al
                 if price == '$0' or not price_tag:
-                    # Kelime kontrolü
-                    title_lower = title.lower()
-                    if any(keyword in title_lower for keyword in KEYWORDS):
+                    # GERÇEK BEDAVA MI?
+                    if is_real_free(title):
                         found_items.append({
                             'title': title,
-                            'link': link if link.startswith('http') else f'https://atlanta.craigslist.org{link}',
+                            'link': full_link,
                             'category': category_name,
                             'price': price
                         })
+                        print(f"✅ YENİ bedava: {title}")
+                    
             except Exception as e:
                 print(f"⚠️ İlan parse hatası: {e}")
                 continue
@@ -99,23 +152,27 @@ def scrape_craigslist(category_name, url):
 def main():
     print("🔍 Craigslist Atlanta taranıyor...")
     
+    # Görülen ilanları yükle
+    seen_listings = load_seen_listings()
+    print(f"📋 Daha önce {len(seen_listings)} ilan görüldü")
+    
     all_findings = []
     
     for category_name, url in CATEGORIES.items():
         print(f"\n📂 Kategori: {category_name}")
-        items = scrape_craigslist(category_name, url)
+        items = scrape_craigslist(category_name, url, seen_listings)
         all_findings.extend(items)
         time.sleep(2)  # Rate limiting
     
     if all_findings:
-        print(f"\n🎉 {len(all_findings)} BEDAVA İLAN BULUNDU!")
+        print(f"\n🎉 {len(all_findings)} YENİ BEDAVA İLAN BULUNDU!")
         
         # Email içeriği
         email_body = f"""
         <html>
         <body>
-        <h2>🎉 Craigslist Atlanta - BEDAVA İLANLAR!</h2>
-        <p><strong>{len(all_findings)} adet bedava ilan bulundu!</strong></p>
+        <h2>🎉 Craigslist Atlanta - YENİ BEDAVA İLANLAR!</h2>
+        <p><strong>{len(all_findings)} adet YENİ bedava ilan bulundu!</strong></p>
         <hr>
         """
         
@@ -128,6 +185,8 @@ def main():
                 <p><a href="{item['link']}" style="background: #2ecc71; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">HEMEN AL! 🏃‍♂️</a></p>
             </div>
             """
+            # Görüldü olarak işaretle
+            seen_listings.add(item['link'])
         
         email_body += """
         </body>
@@ -135,9 +194,12 @@ def main():
         """
         
         send_email(
-            f"🎉 {len(all_findings)} BEDAVA İLAN - Craigslist Atlanta",
+            f"🎉 {len(all_findings)} YENİ BEDAVA İLAN - Craigslist Atlanta",
             email_body
         )
+        
+        # Görülen ilanları kaydet
+        save_seen_listings(seen_listings)
         
         # Detayları göster
         for item in all_findings:
@@ -145,7 +207,7 @@ def main():
             print(f"   📂 {item['category']}")
             print(f"   🔗 {item['link']}")
     else:
-        print("\n😔 Bedava ilan bulunamadı")
+        print("\n😔 Yeni bedava ilan bulunamadı")
 
 if __name__ == "__main__":
     # TEST EMAIL
@@ -154,7 +216,8 @@ if __name__ == "__main__":
     <html>
     <body>
     <h2>✅ CRAIGSLIST TRACKER TEST</h2>
-    <p>Sistem çalışıyor! Bedava ilan bulunca email gelecek!</p>
+    <p>Sistem çalışıyor! YENİ bedava ilan bulunca email gelecek!</p>
+    <p>Tekrar eden ilanlar filtreleniyor!</p>
     </body>
     </html>
     """
