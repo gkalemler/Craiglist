@@ -9,7 +9,7 @@ import time
 # Email ayarları
 SENDER_EMAIL = "gurkan.kalemler@gmail.com"
 RECEIVER_EMAIL = "gurkan.kalemler@gmail.com"
-APP_PASSWORD = "bsqvsaqilzwvjsyc"
+APP_PASSWORD = "ekljIgtugvumdxxh"
 
 # Arama kategorileri
 CATEGORIES = {
@@ -148,4 +148,17 @@ def main():
         print("\n😔 Bedava ilan bulunamadı")
 
 if __name__ == "__main__":
+    # TEST EMAIL
+    print("📧 Craigslist test email gönderiliyor...")
+    test_body = """
+    <html>
+    <body>
+    <h2>✅ CRAIGSLIST TRACKER TEST</h2>
+    <p>Sistem çalışıyor! Bedava ilan bulunca email gelecek!</p>
+    </body>
+    </html>
+    """
+    send_email("✅ Craigslist Tracker Test", test_body)
+    
+    # Normal çalışma
     main()
